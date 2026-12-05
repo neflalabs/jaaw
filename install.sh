@@ -180,7 +180,9 @@ setup_adb() {
     "$dest" kill-server >/dev/null 2>&1 || true
     adb_supports_pairing "$dest" || die "Instalasi adb gagal diverifikasi."
     echo -e "  [✓] adb terpasang  : ${GREEN}$dest${RESET}"
-    echo -e "      ${DIM}$($dest version | grep -m1 '^Version')${RESET}"
+    local ver_line
+    ver_line=$(grep -m1 '^Version' < <("$dest" version 2>/dev/null) || true)
+    echo -e "      ${DIM}${ver_line}${RESET}"
 }
 
 # Interactive Dependency Helper

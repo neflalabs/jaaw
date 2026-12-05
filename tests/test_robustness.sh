@@ -19,10 +19,13 @@ mkdir -p "$CONFIG_DIR"
 # 1. SCRCPY_ARGS must be split, never evaluated
 echo "[1] Testing SCRCPY_ARGS is not eval'd..."
 (
+    # shellcheck disable=SC1090
     source "$JAAW_BIN"
     export TEST_TMP
+    # shellcheck disable=SC2034
     SCRCPY_ARGS="x); touch $TEST_TMP/PWNED; #"
     scrcpy() { :; }
+    # shellcheck disable=SC2034
     LAUNCH_SCRCPY=true
     maybe_launch_scrcpy dummy
 )
@@ -40,7 +43,7 @@ if [[ "$USE_OUT" != *'export ANDROID_SERIAL="a\"; echo PWNED; #"'* ]]; then
     echo "FAIL: jaaw use output not escaped: $USE_OUT"
     exit 1
 fi
-if (eval "$USE_OUT" 2>/dev/null) | grep -q '^PWNED$'; then
+if grep -q '^PWNED$' < <(eval "$USE_OUT" 2>/dev/null); then
     echo "FAIL: jaaw use output executed injected command!"
     exit 1
 fi

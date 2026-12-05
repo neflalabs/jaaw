@@ -49,9 +49,9 @@ fi
 # 5. Test alias list output
 echo "[5] Testing jaaw alias list..."
 LIST_OUT=$("$JAAW_BIN" alias list)
-echo "$LIST_OUT" | grep -q "poco" || { echo "FAIL: 'poco' not in alias list"; exit 1; }
-echo "$LIST_OUT" | grep -q "tablet" || { echo "FAIL: 'tablet' not in alias list"; exit 1; }
-echo "$LIST_OUT" | grep -q "POCO F4" || { echo "FAIL: 'POCO F4' not in alias list"; exit 1; }
+grep -q "poco" <<< "$LIST_OUT" || { echo "FAIL: 'poco' not in alias list"; exit 1; }
+grep -q "tablet" <<< "$LIST_OUT" || { echo "FAIL: 'tablet' not in alias list"; exit 1; }
+grep -q "POCO F4" <<< "$LIST_OUT" || { echo "FAIL: 'POCO F4' not in alias list"; exit 1; }
 
 # 6. Test jaaw use
 echo "[6] Testing jaaw use..."

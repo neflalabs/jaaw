@@ -1654,7 +1654,7 @@ flow_diagnostics() {
         local zone
         zone=$(firewall-cmd --get-default-zone 2>/dev/null || echo "default")
         echo -e "   firewalld default zone: ${CYAN}$zone${RESET}"
-        if firewall-cmd --list-services 2>/dev/null | grep -qw mdns; then
+        if grep -qw mdns < <(firewall-cmd --list-services 2>/dev/null); then
             echo -e "   mDNS service (5353/udp): ${GREEN}Allowed in firewall${RESET}"
         else
             echo -e "   mDNS service (5353/udp): ${YELLOW}Not explicitly listed in active zone${RESET}"
@@ -2025,7 +2025,8 @@ main() {
             --scrcpy-args)
                 shift
                 [ $# -gt 0 ] || die "Argumen scrcpy harus ditentukan (contoh: --scrcpy-args=\"-b 2M --turn-screen-off\")."
-                eval "local parsed_args=($1)"
+                local -a parsed_args=()
+                read -r -a parsed_args <<< "$1"
                 SCRCPY_CUSTOM_ARGS+=("${parsed_args[@]}")
                 LAUNCH_SCRCPY=true
                 ;;
