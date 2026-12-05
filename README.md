@@ -40,6 +40,8 @@ sudo pacman -S android-tools qrencode avahi
 
 *(Opsional)* Pasang `scrcpy` untuk fitur screen mirroring: `sudo dnf install scrcpy` / `sudo apt install scrcpy`.
 
+> **Catatan adb:** Installer (`install.sh`) tidak mengandalkan paket `adb` dari distro. Ia mengecek kemampuan `adb pair`; kalau tidak ada atau terlalu lama (mis. Debian 12 ship v29), installer mengunduh **platform-tools stable terbaru** langsung dari Google dan memasangnya ke `$PREFIX/bin/adb` (atau `~/.local/bin/adb` bila tidak ada akses sudo). Set `JAAW_SKIP_ADB_SETUP=1` untuk melewati, atau `JAAW_ADB=/path/ke/adb` untuk memakai binary sendiri.
+
 ---
 
 ## 🚀 Instalasi & Hapus
@@ -116,8 +118,51 @@ export SCRCPY_ARGS="-b 4M --video-buffer=50 --turn-screen-off"
 
 ---
 
+## 🔧 `jaaw exec` — Perintah ADB Langsung ke Alias
+
+`jaaw exec` adalah **transparent wrapper** ke `adb -s <target>`. Semua subcommand `adb` bisa digunakan, cukup ganti serial/TLS acak dengan alias yang sudah dibuat.
+
+**Sintaks:**
+```sh
+jaaw exec <alias|target> <perintah ADB...>
+```
+
+### Contoh Penggunaan
+
+| Perintah | Keterangan |
+|---|---|
+| `jaaw exec poco shell ls /sdcard` | List file di internal storage |
+| `jaaw exec poco shell` | Masuk ke shell interaktif |
+| `jaaw exec poco install apk/app.apk` | Install APK ke perangkat |
+| `jaaw exec poco push file.txt /sdcard/` | Transfer file ke HP |
+| `jaaw exec poco pull /sdcard/DCIM/photo.jpg .` | Ambil file dari HP |
+| `jaaw exec poco logcat` | Lihat log real-time |
+| `jaaw exec poco reboot` | Restart perangkat |
+| `jaaw exec poco reboot recovery` | Restart ke recovery mode |
+| `jaaw exec poco bugreport` | Generate bug report |
+| `jaaw exec poco shell screencap -p /sdcard/ss.png` | Ambil screenshot |
+| `jaaw exec poco shell screenrecord /sdcard/rec.mp4` | Rekam layar |
+| `jaaw exec poco shell pm list packages` | Lihat daftar aplikasi |
+| `jaaw exec poco shell am start -n com.pkg/.Activity` | Launch activity |
+| `jaaw exec poco shell dumpsys battery` | Info status baterai |
+| `jaaw exec poco forward tcp:8080 tcp:8080` | Port forwarding |
+
+### Perbedaan `jaaw exec` vs `jaaw shell`
+
+| | `jaaw exec` | `jaaw shell` |
+|---|---|---|
+| Akses subcommand ADB | ✅ Semua (`install`, `push`, `pull`, dst.) | ❌ Hanya `shell` |
+| Masuk shell interaktif | `jaaw exec poco shell` | `jaaw shell poco` |
+| Fleksibilitas | Lebih luas | Shortcut khusus shell |
+
+> **Tip:** `jaaw exec poco <apa_saja>` setara dengan `adb -s <serial_poco> <apa_saja>`, tanpa perlu ingat serial/TLS address perangkat.
+
+---
+
 ## ⚠️ Catatan Wi-Fi Publik / Isolasi AP
 Jika berada di Wi-Fi publik (kampus, kafe, kantor) yang mengaktifkan *AP Isolation*, mDNS antar perangkat akan diblokir oleh router. Gunakan **Hotspot HP** atau opsi **1-Click USB to Wireless** (`jaaw --usb`).
+
+**Beda subnet juga memblokir mDNS.** mDNS memakai multicast `224.0.0.251` (TTL 1) yang tidak merambat lewat router. Pastikan PC dan HP benar-benar satu link, cek dengan `ip route get <IP_HP>` — keluaran harus `dev <iface>` tanpa `via <gateway>`. Kalau beda subnet, `jaaw` akan melewati discovery otomatis dan langsung meminta **port koneksi** (bukan port pairing) yang tertera di layar *Wireless debugging*. Alternatif tanpa mDNS: `jaaw -m` atau `jaaw --usb`.
 
 ---
 

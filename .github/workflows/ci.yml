@@ -18,6 +18,10 @@ jobs:
         run: |
           make check
 
+      - name: Run Test Suite
+        run: |
+          make test
+
       - name: Run ShellCheck
         run: |
           shellcheck -S warning bin/jaaw install.sh uninstall.sh completions/jaaw.bash

@@ -35,6 +35,8 @@ PAYLOAD=""
 CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/jaaw"
 HISTORY_FILE="${HISTORY_FILE:-$CONFIG_DIR/devices.tsv}"
 ALIAS_FILE="${ALIAS_FILE:-$CONFIG_DIR/aliases.tsv}"
+DISCOVERY_FIFO_DIR=""
+DISCOVERY_BROWSE_PID=""
 
 # Colors and styling
 BOLD='\033[1m'
@@ -49,8 +51,23 @@ RESET='\033[0m'
 # Initialize config directory
 mkdir -p "$CONFIG_DIR" 2>/dev/null || true
 
+# Remove the discovery FIFO even when discovery is interrupted by a signal.
+cleanup_discovery_fifo() {
+    if [ -n "$DISCOVERY_BROWSE_PID" ]; then
+        kill "$DISCOVERY_BROWSE_PID" 2>/dev/null || true
+        wait "$DISCOVERY_BROWSE_PID" 2>/dev/null || true
+    fi
+    exec 3>&- 2>/dev/null || true
+    if [ -n "$DISCOVERY_FIFO_DIR" ]; then
+        rm -rf "$DISCOVERY_FIFO_DIR" 2>/dev/null || true
+    fi
+    DISCOVERY_FIFO_DIR=""
+    DISCOVERY_BROWSE_PID=""
+}
+
 # Global signal handler for clean Ctrl+C cancellation
 on_interrupt() {
+    cleanup_discovery_fifo
     printf '\033[?25h\n' 2>/dev/null || true
     # Kill any active child/background processes
     jobs -p 2>/dev/null | xargs -r kill 2>/dev/null || true
@@ -76,6 +93,23 @@ info() {
 
 success() {
     echo -e "${GREEN}${BOLD}[✓]${RESET} $*"
+}
+
+# Escape a value for safe embedding inside double quotes in generated shell code.
+shell_quote_double() {
+    local s="$1"
+    s=${s//\\/\\\\}
+    s=${s//\"/\\\"}
+    s=${s//\$/\\\$}
+    s=${s//\`/\\\`}
+    printf '%s' "$s"
+}
+
+# Alias targets end up in TSV files and generated snippets: keep them single-line.
+valid_target_string() {
+    local t="$1"
+    [ -n "$t" ] || return 1
+    [[ "$t" != *$'\n'* && "$t" != *$'\r'* && "$t" != *$'\t'* ]]
 }
 
 notify_desktop() {
@@ -127,9 +161,26 @@ require() {
     fi
 }
 
+# adb pair exists only in platform-tools r30+. Distro packages are often older.
+adb_supports_pairing() {
+    local bin="${1:-}"
+    [ -n "$bin" ] && [ -x "$bin" ] || return 1
+    local out
+    out=$("$bin" pair 2>&1 || true)
+    [[ "$out" == *"usage: adb pair"* ]]
+}
+
 check_dependencies() {
-    require adb
     require qrencode
+
+    local adb_bin
+    adb_bin=$(command -v adb 2>/dev/null || true)
+    if [ -z "$adb_bin" ]; then
+        die "adb tidak ditemukan. Jalankan installer jaaw (akan mengunduh platform-tools terbaru) atau pasang adb manual."
+    fi
+    if ! adb_supports_pairing "$adb_bin"; then
+        die "adb di '$adb_bin' tidak mendukung 'adb pair' (butuh platform-tools r30+). Jalankan installer jaaw atau taruh platform-tools terbaru di PATH."
+    fi
 
     if ! adb mdns check >/dev/null 2>&1 && ! command -v avahi-browse >/dev/null 2>&1; then
         warn "Distro ADB kamu tidak memiliki built-in mDNS dan 'avahi-browse' belum terinstall."
@@ -204,9 +255,10 @@ maybe_launch_scrcpy() {
                 cmd_args+=("--turn-screen-off" "--stay-awake")
             fi
 
-            # SCRCPY_ARGS environment variable support
+            # SCRCPY_ARGS environment variable support (no eval: env is untrusted input)
             if [ -n "${SCRCPY_ARGS:-}" ]; then
-                eval "local env_opts=($SCRCPY_ARGS)"
+                local env_opts=()
+                read -r -a env_opts <<< "$SCRCPY_ARGS"
                 cmd_args+=("${env_opts[@]}")
             fi
 
@@ -242,10 +294,16 @@ api_to_version() {
 parse_txt_record() {
     local txt="$1"
     local model="" api=""
-    if [[ "$txt" =~ name=\"?([^\"[:space:]]+) ]]; then
+    # avahi-browse emits TXT values as `"name=POCO X3 Pro"`; accept the
+    # `name="POCO X3 Pro"` spelling too, plus unquoted fallback.
+    if [[ "$txt" =~ \"name=([^\"]+)\" || "$txt" =~ name=\"([^\"]+)\" ]]; then
+        model="${BASH_REMATCH[1]}"
+    elif [[ "$txt" =~ name=([^;[:space:]]+) ]]; then
         model="${BASH_REMATCH[1]}"
     fi
-    if [[ "$txt" =~ api=\"?([^\"[:space:]]+) ]]; then
+    if [[ "$txt" =~ \"api=([^\"]+)\" ]]; then
+        api="${BASH_REMATCH[1]}"
+    elif [[ "$txt" =~ api=\"?([^\";[:space:]]+) ]]; then
         api="${BASH_REMATCH[1]}"
     fi
     echo "$model|$api"
@@ -306,6 +364,16 @@ network_warning() {
         echo -e "    Wi-Fi publik sering mengaktifkan ${BOLD}AP Isolation${RESET} yang memblokir mDNS."
         echo -e "    Jika pairing tidak terdeteksi, gunakan Hotspot HP / Wi-Fi lokal.\n"
     fi
+}
+
+# mDNS multicast (224.0.0.251) is link-local and never crosses a router.
+# Return 0 only when the host is directly on-link with the target IP.
+ip_is_onlink() {
+    local ip="$1"
+    local route
+    command -v ip >/dev/null 2>&1 || return 0
+    route=$(ip route get "$ip" 2>/dev/null) || return 0
+    [[ "$route" != *" via "* ]]
 }
 
 # Render QR using Kitty graphics protocol
@@ -381,17 +449,21 @@ stream_discover_mdns() {
     local spin_chars=('⠋' '⠙' '⠹' '⠸' '⠼' '⠴' '⠦' '⠧' '⠇' '⠏')
     local spin_idx=0
     local start_time
+    local line
     start_time=$(date +%s)
 
     # 1. Event streaming using Avahi (Linux/Fedora)
     if command -v avahi-browse >/dev/null 2>&1; then
-        local fifo="" browse_pid=""
-        fifo=$(mktemp -u "${TMPDIR:-/tmp}/jaaw-fifo.XXXXXX")
+        local fifo_dir="" fifo="" browse_pid=""
+        fifo_dir=$(mktemp -d "${TMPDIR:-/tmp}/jaaw-fifo.XXXXXX") || return 1
+        fifo="$fifo_dir/fifo"
         mkfifo "$fifo"
         exec 3<>"$fifo"
+        DISCOVERY_FIFO_DIR="$fifo_dir"
 
         avahi-browse -r -p "$service_type" >&3 2>/dev/null &
         browse_pid=$!
+        DISCOVERY_BROWSE_PID="$browse_pid"
 
         printf '\033[?25l' # Hide cursor
 
@@ -399,7 +471,9 @@ stream_discover_mdns() {
             [ -n "$browse_pid" ] && kill "$browse_pid" 2>/dev/null || true
             [ -n "$browse_pid" ] && wait "$browse_pid" 2>/dev/null || true
             exec 3>&- 2>/dev/null || true
-            [ -n "$fifo" ] && rm -f "$fifo" 2>/dev/null || true
+            rm -rf "$fifo_dir" 2>/dev/null || true
+            DISCOVERY_FIFO_DIR=""
+            DISCOVERY_BROWSE_PID=""
             printf '\033[?25h' 2>/dev/null || true
         }
 
@@ -482,13 +556,21 @@ auto_connect_device() {
     local connect_addr=""
 
     echo ""
-    info "Mencari service koneksi debugging (${CYAN}_adb-tls-connect._tcp${RESET})..."
 
-    if stream_discover_mdns "_adb-tls-connect._tcp" "" "$target_ip" 10 "Menghubungkan otomatis..."; then
-        connect_service="$TARGET_SERVICE"
-        connect_addr="$TARGET_ADDR"
-        [ -n "$TARGET_MODEL" ] && model="$TARGET_MODEL"
-        [ -n "$TARGET_ANDROID" ] && os_ver="$TARGET_ANDROID"
+    local try_mdns=true
+    if ! ip_is_onlink "$target_ip"; then
+        info "$target_ip berada di subnet lain (melewati router); mDNS tidak merambat lintas subnet."
+        try_mdns=false
+    fi
+
+    if [ "$try_mdns" = true ]; then
+        info "Mencari service koneksi debugging (${CYAN}_adb-tls-connect._tcp${RESET})..."
+        if stream_discover_mdns "_adb-tls-connect._tcp" "" "$target_ip" 10 "Menghubungkan otomatis..."; then
+            connect_service="$TARGET_SERVICE"
+            connect_addr="$TARGET_ADDR"
+            [ -n "$TARGET_MODEL" ] && model="$TARGET_MODEL"
+            [ -n "$TARGET_ANDROID" ] && os_ver="$TARGET_ANDROID"
+        fi
     fi
 
     local connected_target=""
@@ -533,7 +615,8 @@ auto_connect_device() {
     # Fallback to manual port prompt if mDNS connect didn't arrive
     warn "Port koneksi otomatis belum terdeteksi via mDNS."
     echo -e "    Lihat di layar HP: ${BOLD}Wireless debugging${RESET} > ${BOLD}IP address & Port${RESET}"
-    echo -ne "    Masukkan Port (atau Enter untuk lewati) [contoh: 38475]: "
+    echo -e "    ${DIM}Port koneksi berbeda dengan port pairing saat adb pair.${RESET}"
+    echo -ne "    Masukkan Port koneksi (atau Enter untuk lewati) [contoh: 38475]: "
     local manual_port
     read -r manual_port || true
     if [ -n "$manual_port" ]; then
@@ -1048,6 +1131,7 @@ set_device_alias() {
     fi
 
     [ -n "$target" ] || die "Target serial perangkat tidak boleh kosong."
+    valid_target_string "$target" || die "Target tidak boleh mengandung newline, tab, atau carriage return."
 
     # Try to resolve model / IP:Port if missing
     if [ -z "$model" ] || [ "$model" = "Unknown" ]; then
@@ -1094,9 +1178,13 @@ set_device_alias() {
 remove_device_alias() {
     local alias_name="${1:-}"
     [ -n "$alias_name" ] || die "Nama alias harus ditentukan (contoh: jaaw alias rm poco)."
+    if ! [[ "$alias_name" =~ ^[a-zA-Z0-9._-]+$ ]]; then
+        die "Nama alias hanya boleh menggunakan huruf, angka, titik, minus, atau underscore."
+    fi
     [ -f "$ALIAS_FILE" ] || die "Belum ada alias yang tersimpan."
 
-    if ! grep -q -E "^${alias_name}[[:space:]]" "$ALIAS_FILE" 2>/dev/null; then
+    # Literal comparison: an alias name is never a regex.
+    if ! awk -F'\t' -v a="$alias_name" '$1 == a { found=1 } END { exit found ? 0 : 1 }' "$ALIAS_FILE"; then
         die "Alias '$alias_name' tidak ditemukan."
     fi
 
@@ -1297,7 +1385,7 @@ flow_use() {
     local target
     target=$(resolve_target "$alias_name")
 
-    echo "export ANDROID_SERIAL=\"$target\""
+    printf 'export ANDROID_SERIAL="%s"\n' "$(shell_quote_double "$target")"
     echo -e "${GREEN}[✓] Target aktif diatur ke '${CYAN}${alias_name}${RESET}${GREEN}' (${BOLD}${target}${RESET}${GREEN})${RESET}" >&2
     echo -e "${DIM}Gunakan di sesi shell: ${BOLD}eval \"\$(jaaw use $alias_name)\"${RESET}" >&2
 }
@@ -1320,6 +1408,7 @@ flow_init() {
     case "$sh_type" in
         zsh)
             cat <<EOF
+# BEGIN jaaw
 # jaaw smart adb wrapper & completion for Zsh
 adb() {
     local -a adb_args=()
@@ -1403,10 +1492,12 @@ if (( \$+functions[compdef] )); then
         compdef _jaaw_adb_complete adb 2>/dev/null || true
     fi
 fi
+# END jaaw
 EOF
             ;;
         bash)
             cat <<EOF
+# BEGIN jaaw
 # jaaw smart adb wrapper & completion for Bash
 adb() {
     local -a adb_args=()
@@ -1461,10 +1552,12 @@ _jaaw_adb_complete_bash() {
 if declare -F complete >/dev/null 2>&1; then
     complete -F _jaaw_adb_complete_bash adb
 fi
+# END jaaw
 EOF
             ;;
         fish)
             cat <<EOF
+# BEGIN jaaw
 # jaaw smart adb wrapper for Fish
 function adb --wraps adb
     set -l new_args
@@ -1500,6 +1593,7 @@ function __jaaw_adb_aliases
     end
 end
 complete -c adb -s s -a "(__jaaw_adb_aliases)"
+# END jaaw
 EOF
             ;;
         *)
@@ -1530,11 +1624,19 @@ flow_diagnostics() {
 
     echo ""
     echo -e "${BOLD}2. ADB Capabilities:${RESET}"
-    echo -e "   ADB Version: $(adb version 2>&1 | head -n 2 | tr '\n' ' ')"
-    if adb mdns check >/dev/null 2>&1; then
-        echo -e "   ADB mDNS Support: ${GREEN}Enabled (Built-in)${RESET}"
+    local adb_bin
+    adb_bin=$(command -v adb 2>/dev/null || true)
+    echo -e "   ADB Path    : ${GREEN}${adb_bin:-Not found}${RESET}"
+    echo -e "   ADB Version : $(adb version 2>&1 | head -n 2 | tr '\n' ' ')"
+    if adb_supports_pairing "$adb_bin"; then
+        echo -e "   Pairing     : ${GREEN}Supported (adb pair tersedia)${RESET}"
     else
-        echo -e "   ADB mDNS Support: ${YELLOW}Disabled in distro package (Avahi streaming active)${RESET}"
+        echo -e "   Pairing     : ${RED}TIDAK didukung — jalankan installer jaaw untuk platform-tools terbaru${RESET}"
+    fi
+    if adb mdns check >/dev/null 2>&1; then
+        echo -e "   ADB mDNS    : ${GREEN}Enabled (Built-in)${RESET}"
+    else
+        echo -e "   ADB mDNS    : ${YELLOW}Tidak aktif (backend Avahi tetap dipakai)${RESET}"
     fi
 
     echo ""
@@ -1941,7 +2043,10 @@ main() {
             -t|--timeout)
                 shift
                 [ $# -gt 0 ] || die "Nilai timeout harus ditentukan (contoh: -t 60)."
-                TIMEOUT="${1:-60}"
+                if ! [[ "$1" =~ ^[0-9]+$ ]] || [ "$1" -eq 0 ]; then
+                    die "Timeout harus bilangan bulat positif (contoh: -t 60)."
+                fi
+                TIMEOUT="$1"
                 ;;
             -v|--version)     show_version; return 0 ;;
             -h|--help)        usage; return 0 ;;

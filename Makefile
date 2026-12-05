@@ -11,10 +11,12 @@ check:
 	@bash -n uninstall.sh
 	@bash -n completions/jaaw.bash
 	@bash -n tests/test_alias.sh
+	@bash -n tests/test_robustness.sh
 	@echo "Syntax OK."
 
 test:
 	@bash tests/test_alias.sh
+	@bash tests/test_robustness.sh
 
 install:
 	./install.sh $(PREFIX)

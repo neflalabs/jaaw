@@ -7,6 +7,9 @@ _jaaw_get_aliases() {
     fi
 }
 
+# ADB subcommands offered after: jaaw exec <alias> <TAB>
+_JAAW_ADB_CMDS="devices connect disconnect pair shell emu logcat install install-multiple uninstall push pull sync bugreport jdwp forward reverse mdns ppp tcpip usb kill-server start-server reconnect wait-for-device get-state get-serialno get-devpath remount reboot reboot-bootloader sideload root unroot disable-verity enable-verity backup restore screenshot screenrecord"
+
 _jaaw_completions() {
     local cur prev subcmds opts
     COMPREPLY=()
@@ -46,6 +49,37 @@ _jaaw_completions() {
 
     if [ "$COMP_CWORD" -ge 2 ]; then
         local first="${COMP_WORDS[1]}"
+        if [ "$first" = "exec" ] && [ "$COMP_CWORD" -ge 3 ]; then
+            # jaaw exec <alias> <adb-command> [adb-args...]
+            if [ "$COMP_CWORD" -eq 3 ]; then
+                # Posisi ke-3: tawarkan ADB subcommand
+                mapfile -t COMPREPLY < <(compgen -W "$_JAAW_ADB_CMDS" -- "$cur")
+                return 0
+            else
+                # Posisi ke-4+: argumen spesifik tiap adb subcommand
+                local adb_sub="${COMP_WORDS[3]}"
+                case "$adb_sub" in
+                    shell)
+                        if [ "$COMP_CWORD" -eq 4 ]; then
+                            local shell_cmds="ls cat rm mkdir cp mv chmod chown id ps top df du mount umount am pm settings getprop setprop dumpsys input swipe tap wm date echo grep find"
+                            mapfile -t COMPREPLY < <(compgen -W "$shell_cmds" -- "$cur")
+                        fi
+                        ;;
+                    install|install-multiple)
+                        mapfile -t COMPREPLY < <(compgen -f -X '!*.apk' -- "$cur")
+                        ;;
+                    push)
+                        mapfile -t COMPREPLY < <(compgen -f -- "$cur")
+                        ;;
+                    logcat)
+                        if [[ "$cur" == -* ]]; then
+                            mapfile -t COMPREPLY < <(compgen -W "-v -b -c -d -f -g -n -r -s -t" -- "$cur")
+                        fi
+                        ;;
+                esac
+                return 0
+            fi
+        fi
         if [ "$first" = "alias" ]; then
             case "$prev" in
                 rm|del|delete|get)
@@ -68,4 +102,3 @@ _jaaw_completions() {
 }
 
 complete -F _jaaw_completions jaaw
-

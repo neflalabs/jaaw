@@ -70,6 +70,68 @@ _jaaw() {
                 exec|shell|scrcpy|use)
                     if (( CURRENT == 2 )); then
                         _jaaw_aliases
+                    elif [[ "$line[1]" == exec ]]; then
+                        if (( CURRENT == 3 )); then
+                            local -a adb_cmds
+                            adb_cmds=(
+                                'shell:Buka shell interaktif di perangkat'
+                                'logcat:Tampilkan log perangkat'
+                                'install:Install APK ke perangkat'
+                                'install-multiple:Install split APK'
+                                'uninstall:Hapus aplikasi dari perangkat'
+                                'push:Upload file ke perangkat'
+                                'pull:Download file dari perangkat'
+                                'sync:Sinkronisasi partisi sistem'
+                                'reboot:Restart perangkat'
+                                'reboot-bootloader:Restart ke bootloader'
+                                'sideload:Flash OTA via sideload'
+                                'root:Restart adbd sebagai root'
+                                'unroot:Restart adbd tanpa root'
+                                'remount:Remount partisi /system (r/w)'
+                                'bugreport:Ambil laporan bug perangkat'
+                                'screencap:Screenshot layar perangkat'
+                                'screenrecord:Rekam layar perangkat'
+                                'forward:Alihkan port dari host ke perangkat'
+                                'reverse:Alihkan port dari perangkat ke host'
+                                'tcpip:Restart adbd dalam mode TCP/IP'
+                                'usb:Restart adbd dalam mode USB'
+                                'connect:Hubungkan ke perangkat via TCP/IP'
+                                'disconnect:Putuskan koneksi TCP/IP'
+                                'pair:Lakukan pairing ke perangkat'
+                                'wait-for-device:Tunggu sampai perangkat ready'
+                                'get-state:Tampilkan status perangkat'
+                                'get-serialno:Tampilkan nomor seri perangkat'
+                                'get-devpath:Tampilkan jalur perangkat'
+                                'kill-server:Hentikan ADB server'
+                                'start-server:Jalankan ADB server'
+                                'reconnect:Reconnect ke perangkat'
+                                'jdwp:Tampilkan PID proses yang dapat di-debug'
+                                'backup:Backup data perangkat'
+                                'restore:Restore backup perangkat'
+                                'emu:Kirim perintah ke emulator'
+                                'mdns:Kelola mDNS discovery'
+                                'disable-verity:Matikan dm-verity'
+                                'enable-verity:Aktifkan dm-verity'
+                            )
+                            _describe -t adb-commands 'perintah adb' adb_cmds
+                        elif (( CURRENT == 4 )) && [[ "$line[3]" == shell ]]; then
+                            local -a shell_cmds
+                            shell_cmds=(
+                                'ls:Daftar file' 'cat:Tampilkan isi file' 'rm:Hapus file'
+                                'mkdir:Buat direktori' 'cp:Salin file' 'mv:Pindahkan file'
+                                'chmod:Ubah izin file' 'chown:Ubah kepemilikan file'
+                                'id:Tampilkan user/group id' 'ps:Tampilkan proses berjalan'
+                                'top:Monitor penggunaan CPU/RAM' 'df:Informasi disk'
+                                'du:Ukuran direktori' 'am:Activity Manager'
+                                'pm:Package Manager' 'settings:Baca/tulis sistem settings'
+                                'getprop:Baca properti sistem' 'setprop:Tulis properti sistem'
+                                'dumpsys:Dump info layanan sistem' 'input:Simulasi input'
+                                'wm:Window Manager' 'date:Tampilkan/set waktu sistem'
+                                'echo:Cetak teks' 'grep:Cari pola dalam teks'
+                                'find:Cari file/direktori' 'mount:Daftar mount point'
+                            )
+                            _describe -t shell-commands 'perintah shell android' shell_cmds
+                        fi
                     fi
                     ;;
                 init)

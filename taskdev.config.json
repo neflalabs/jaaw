@@ -1,0 +1,15 @@
+{
+  "projectName": "jaaw",
+  "timezone": "Asia/Jakarta",
+  "calverPattern": "v{YYYY}.{MM}.x",
+  "language": "id",
+  "categories": [
+    "01_Foundation_And_Architecture",
+    "02_Pairing_And_Discovery_Engine",
+    "03_Integrations_And_Terminal_UX",
+    "04_Audits_Maintenance_And_Bugfixes"
+  ],
+  "noteFolder": "Note",
+  "defaultComponents": "bin/jaaw",
+  "author": "Neflalabs / AI"
+}
